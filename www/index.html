@@ -1,0 +1,1935 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>FuelRoute TH - นำทางและสรุปปั๊มน้ำมันตามเส้นทาง</title>
+
+  <!-- Google Fonts: Prompt & Sarabun -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Sarabun"', 'sans-serif'],
+            display: ['"Prompt"', '"Sarabun"', 'sans-serif'],
+          },
+          boxShadow: {
+            'soft': '0 10px 30px -10px rgba(15, 23, 42, 0.22)',
+            'sheet': '0 -8px 30px rgba(15, 23, 42, 0.16)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Leaflet CSS (Primary + Fallback) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css';" />
+
+  <style>
+    /* ตั้งค่าพื้นฐานสำหรับ Mobile App & Capacitor */
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #cbd5e1;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+      user-select: none;
+    }
+
+    #app {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    .safe-top {
+      padding-top: calc(var(--sat) + 0.75rem);
+    }
+    .safe-bottom {
+      padding-bottom: calc(var(--sab) + 0.75rem);
+    }
+
+    /* แผนที่เต็มหน้าจอ */
+    #map {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100dvh !important;
+      z-index: 1;
+      background-color: #e2e8f0;
+    }
+
+    /* ปรับแต่ง Leaflet UI */
+    .leaflet-control-attribution {
+      font-size: 9px !important;
+      background: rgba(255, 255, 255, 0.78) !important;
+      backdrop-filter: blur(4px);
+      border-radius: 6px 0 0 0;
+      padding: 1px 5px !important;
+    }
+    .leaflet-popup-content-wrapper {
+      border-radius: 16px !important;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.2) !important;
+      padding: 0 !important;
+      overflow: hidden;
+    }
+    .leaflet-popup-content {
+      margin: 0 !important;
+      font-family: 'Sarabun', sans-serif !important;
+    }
+
+    /* ซ่อน Scrollbar แนวนอนแต่ยังเลื่อนได้ลื่น */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* แอนิเมชันหมุดตรงกลางจอ (Pin-Drop) */
+    @keyframes pinBounce {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
+    }
+    .pin-bounce {
+      animation: pinBounce 1.4s infinite ease-in-out;
+    }
+    .pin-lifting {
+      transform: translateY(-14px) scale(1.06);
+      transition: transform 0.15s ease-out;
+    }
+
+    /* Bottom Sheet Transition */
+    #bottomSheet {
+      transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: height;
+    }
+    #bottomSheet.dragging {
+      transition: none !important;
+    }
+
+    /* User Pulse Ring */
+    @keyframes pulseRing {
+      0% { transform: scale(0.7); opacity: 0.85; }
+      100% { transform: scale(2.3); opacity: 0; }
+    }
+    .user-pulse-ring {
+      animation: pulseRing 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+  </style>
+</head>
+<body class="font-sans text-slate-800 antialiased">
+  <div id="app">
+
+    <!-- ==================== 1. FULL-SCREEN MAP ==================== -->
+    <div id="map"></div>
+
+    <!-- ==================== 2. CENTER PIN-DROP OVERLAY ==================== -->
+    <div id="pinDropOverlay" class="hidden fixed inset-0 pointer-events-none z-[1010] flex items-center justify-center">
+      <div class="relative -mt-10 flex flex-col items-center">
+        <div id="centerPinIcon" class="pin-bounce flex flex-col items-center">
+          <div class="bg-rose-600 text-white px-3 py-1 rounded-full text-xs font-medium shadow-lg mb-1 whitespace-nowrap">
+            เลื่อนแผนที่เพื่อปักหมุด
+          </div>
+          <div class="w-10 h-10 rounded-full bg-rose-600 border-4 border-white shadow-xl flex items-center justify-center text-white">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
+          </div>
+          <div class="w-1 h-3 bg-rose-600 rounded-b-full -mt-0.5"></div>
+        </div>
+        <div class="w-4 h-1.5 bg-slate-900/30 rounded-full blur-[1px] mt-0.5"></div>
+      </div>
+    </div>
+
+    <!-- แถบยืนยันการปักหมุดด้านล่าง (แสดงเฉพาะตอนอยู่ในโหมด Pin-Drop) -->
+    <div id="pinDropBar" class="hidden fixed bottom-0 left-0 right-0 z-[1040] px-4 safe-bottom pointer-events-none flex justify-center">
+      <div class="pointer-events-auto w-full max-w-md bg-white/95 backdrop-blur-md rounded-2xl shadow-soft border border-slate-200/80 p-3.5">
+        <div class="flex items-start justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+            </div>
+            <div class="min-w-0">
+              <p class="text-xs text-slate-500 font-medium">พิกัดที่เลือกบนแผนที่</p>
+              <p id="pinDropCoordsText" class="text-sm font-semibold text-slate-800 truncate">กำลังอ่านพิกัด...</p>
+            </div>
+          </div>
+          <button type="button" id="cancelPinDropBtn" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl" title="ยกเลิก">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="confirmPinAsOriginBtn" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-sm font-semibold transition flex items-center justify-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>
+            ตั้งเป็นจุดเริ่มต้น
+          </button>
+          <button type="button" id="confirmPinAsDestBtn" class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-sm font-semibold shadow-md shadow-blue-600/25 transition flex items-center justify-center gap-1.5">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
+            ตั้งเป็นจุดหมาย
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 3. FLOATING SEARCH PANEL (TOP) ==================== -->
+    <header class="fixed top-0 left-0 right-0 z-[1020] px-3 sm:px-4 safe-top pointer-events-none flex justify-center">
+      <div class="pointer-events-auto w-full max-w-lg bg-white/95 backdrop-blur-md rounded-2xl shadow-soft border border-slate-200/80 p-3">
+        <!-- แถบหัวข้อแอป & สถานะ GPS -->
+        <div class="flex items-center justify-between mb-2 px-0.5">
+          <div class="flex items-center gap-2">
+            <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M13 10h2a2 2 0 0 1 2 2v3a2 2 0 0 0 4 0V9l-3-3"/><path d="M3 22h10"/><path d="M6 8h4"/></svg>
+            </div>
+            <span class="font-display font-bold text-sm text-slate-800 tracking-tight">FuelRoute <span class="text-blue-600">TH</span></span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span id="gpsStatusBadge" class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/70">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+              กำลังหาพิกัด...
+            </span>
+            <button type="button" id="useMockBkkBtn" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition" title="ใช้พิกัดจำลอง กทม. (อนุสาวรีย์ชัยฯ)">
+              จำลอง กทม.
+            </button>
+          </div>
+        </div>
+
+        <!-- ช่องจุดเริ่มต้น & จุดหมาย -->
+        <div class="relative flex items-center gap-2">
+          <!-- เส้นเชื่อมจุดเริ่มต้น -> จุดหมาย -->
+          <div class="flex flex-col items-center justify-center w-5 shrink-0 py-1">
+            <span class="w-3 h-3 rounded-full bg-blue-600 ring-4 ring-blue-100"></span>
+            <span class="w-0.5 h-6 bg-slate-300 my-0.5"></span>
+            <svg class="w-4 h-4 text-rose-500" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+            <!-- Input จุดเริ่มต้น -->
+            <div class="relative flex items-center">
+              <input id="originInput" type="text" placeholder="จุดเริ่มต้น (ตำแหน่งปัจจุบัน)" autocomplete="off"
+                class="w-full bg-slate-100/90 focus:bg-white text-xs sm:text-sm text-slate-800 placeholder-slate-400 rounded-xl pl-3 pr-16 py-2 border border-transparent focus:border-blue-500 outline-none transition" />
+              <div class="absolute right-1.5 flex items-center gap-0.5">
+                <button type="button" id="clearOriginBtn" class="hidden p-1.5 text-slate-400 hover:text-slate-600" title="ล้าง">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+                <button type="button" id="useCurrentGpsBtn" class="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg" title="ใช้ตำแหน่งปัจจุบัน">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Input จุดหมาย -->
+            <div class="relative flex items-center">
+              <input id="destInput" type="text" placeholder="ค้นหาจุดหมาย หรือแตะปุ่มปักหมุด..." autocomplete="off"
+                class="w-full bg-slate-100/90 focus:bg-white text-xs sm:text-sm text-slate-800 placeholder-slate-400 rounded-xl pl-3 pr-16 py-2 border border-transparent focus:border-blue-500 outline-none transition" />
+              <div class="absolute right-1.5 flex items-center gap-0.5">
+                <button type="button" id="clearDestBtn" class="hidden p-1.5 text-slate-400 hover:text-slate-600" title="ล้าง">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+                <button type="button" id="quickPinBtn" class="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg" title="เลือกจากแผนที่">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ปุ่มสลับจุดเริ่มต้น/จุดหมาย -->
+          <button type="button" id="swapPointsBtn" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-600 flex items-center justify-center shrink-0 transition" title="สลับจุดเริ่มต้นและจุดหมาย">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+          </button>
+        </div>
+
+        <!-- ปุ่มลัดสถานที่ยอดนิยมในไทย -->
+        <div id="quickPresetsBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2 pt-2 border-t border-slate-100">
+          <span class="text-[11px] text-slate-400 shrink-0 font-medium">ยอดนิยม:</span>
+          <button type="button" data-lat="12.9236" data-lon="100.8825" data-name="พัทยา จ.ชลบุรี" class="preset-btn shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 font-medium transition">🏖️ พัทยา</button>
+          <button type="button" data-lat="12.5684" data-lon="99.9577" data-name="หัวหิน จ.ประจวบคีรีขันธ์" class="preset-btn shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 font-medium transition">🌊 หัวหิน</button>
+          <button type="button" data-lat="14.3532" data-lon="100.5684" data-name="พระนครศรีอยุธยา" class="preset-btn shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 font-medium transition">🏛️ อยุธยา</button>
+          <button type="button" data-lat="13.6900" data-lon="100.7501" data-name="สนามบินสุวรรณภูมิ" class="preset-btn shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 font-medium transition">✈️ สุวรรณภูมิ</button>
+          <button type="button" data-lat="18.7883" data-lon="98.9853" data-name="ตัวเมืองเชียงใหม่" class="preset-btn shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 font-medium transition">⛰️ เชียงใหม่</button>
+        </div>
+
+        <!-- Dropdown ผลการค้นหาสถานที่ (Nominatim) -->
+        <div id="searchResultsBox" class="hidden mt-2 max-h-60 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100"></div>
+      </div>
+    </header>
+
+    <!-- ==================== 4. FLOATING ACTION BUTTONS & LAYER POPOVER (TOP-RIGHT) ==================== -->
+    <div id="floatingControlsWrapper" class="fixed right-3 sm:right-4 top-48 z-[2000] pointer-events-none flex flex-col items-end gap-2.5">
+      <!-- ปุ่มเปลี่ยน Layer แผนที่ (อยู่เหนือปุ่มตำแหน่งปัจจุบัน) -->
+      <div class="relative pointer-events-auto">
+        <button type="button" id="toggleLayerBtn" aria-expanded="false" aria-controls="layerPopoverMenu"
+          class="w-11 h-11 rounded-2xl bg-white/95 backdrop-blur-md shadow-soft border border-slate-200/90 text-slate-700 hover:bg-slate-50 active:scale-95 flex items-center justify-center transition"
+          title="เปลี่ยนรูปแบบแผนที่ (Layer)">
+          <!-- Inline SVG ไอคอน Layer เพื่อความชัวร์ 100% ไม่พึ่งพา Font/Script ภายนอก -->
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+          </svg>
+        </button>
+
+        <!-- Popover Menu เลือกรูปแบบแผนที่ 4 แบบ (z-index สูงกว่า Leaflet ทั้งหมด) -->
+        <div id="layerPopoverMenu" role="menu"
+          class="hidden absolute right-14 top-0 w-64 bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200/90 p-2 z-[2010]">
+          <div class="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
+            <span class="text-xs font-display font-bold text-slate-700">เลือกรูปแบบแผนที่</span>
+            <span id="activeLayerBadge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">Voyager</span>
+          </div>
+          <div id="layerOptionsList" class="mt-1.5 flex flex-col gap-1">
+            <!-- รายการ Layer จะถูกสร้างโดย JavaScript -->
+          </div>
+        </div>
+      </div>
+
+      <!-- ปุ่มกลับไปยังตำแหน่งปัจจุบัน -->
+      <button type="button" id="locateMeBtn"
+        class="pointer-events-auto w-11 h-11 rounded-2xl bg-white/95 backdrop-blur-md shadow-soft border border-slate-200/90 text-blue-600 hover:bg-blue-50 active:scale-95 flex items-center justify-center transition"
+        title="ตำแหน่งปัจจุบัน">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+          <circle cx="12" cy="12" r="8" stroke-opacity="0.35"></circle>
+        </svg>
+      </button>
+
+      <!-- ปุ่มสลับโหมดเลือกจุดหมายบนแผนที่ -->
+      <button type="button" id="togglePinDropBtn"
+        class="pointer-events-auto w-11 h-11 rounded-2xl bg-white/95 backdrop-blur-md shadow-soft border border-slate-200/90 text-rose-600 hover:bg-rose-50 active:scale-95 flex items-center justify-center transition"
+        title="ปักหมุดบนแผนที่">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
+          <circle cx="12" cy="10" r="3"></circle>
+        </svg>
+      </button>
+    </div>
+
+    <!-- ==================== 5. TOAST NOTIFICATION ==================== -->
+    <div id="toastContainer" class="fixed top-44 left-1/2 -translate-x-1/2 z-[2050] pointer-events-none w-[90%] max-w-sm flex flex-col items-center gap-2"></div>
+
+    <!-- ==================== 6. INTERACTIVE BOTTOM SHEET ==================== -->
+    <section id="bottomSheet" class="fixed bottom-0 left-0 right-0 z-[1025] flex justify-center pointer-events-none" style="height: 220px;">
+      <div class="pointer-events-auto w-full max-w-lg h-full bg-white rounded-t-3xl shadow-sheet border-t border-slate-200/80 flex flex-col overflow-hidden">
+
+        <!-- แถบจับลาก (Drag Handle) -->
+        <div id="sheetDragHandle" class="w-full pt-2.5 pb-1.5 flex flex-col items-center cursor-grab active:cursor-grabbing shrink-0 touch-none">
+          <div class="w-10 h-1.5 rounded-full bg-slate-300"></div>
+        </div>
+
+        <!-- สถานะเริ่มต้น: ยังไม่ได้เลือกเส้นทาง -->
+        <div id="emptyStateView" class="px-5 py-3 flex-1 flex flex-col items-center justify-center text-center">
+          <div class="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg>
+          </div>
+          <h2 class="font-display font-bold text-base text-slate-800">ค้นหาเส้นทางและปั๊มน้ำมัน</h2>
+          <p class="text-xs text-slate-500 mt-1 max-w-xs leading-relaxed">
+            พิมพ์ชื่อจุดหมายด้านบน เลือกจากสถานที่ยอดนิยม หรือกดปุ่ม
+            <span class="text-rose-600 font-semibold">ปักหมุด</span> เพื่อเลือกจุดหมายบนแผนที่
+          </p>
+        </div>
+
+        <!-- สถานะกำลังคำนวณเส้นทาง -->
+        <div id="loadingRouteView" class="hidden px-5 py-6 flex-1 flex flex-col items-center justify-center text-center">
+          <div class="w-9 h-9 border-4 border-blue-100 border-t-blue-600 rounded-full animate-spin mb-3"></div>
+          <p class="font-display font-semibold text-sm text-slate-700">กำลังคำนวณเส้นทางและค้นหาปั๊มน้ำมัน...</p>
+          <p class="text-xs text-slate-400 mt-0.5">โปรดรอสักครู่</p>
+        </div>
+
+        <!-- สถานะแสดงผลเส้นทางและสรุปปั๊มน้ำมัน -->
+        <div id="routeSummaryView" class="hidden flex-1 flex flex-col min-h-0">
+
+          <!-- ส่วนหัวสรุประยะทาง + เวลา + ปุ่มเปิด Google Maps -->
+          <div class="px-4 pb-2.5 border-b border-slate-100 shrink-0">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-baseline gap-2 flex-wrap">
+                  <span id="summaryDuration" class="font-display font-bold text-xl sm:text-2xl text-blue-600">-- นาที</span>
+                  <span id="summaryDistance" class="text-sm font-semibold text-slate-600">(-- กม.)</span>
+                </div>
+                <div class="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                  <span>ถึงเวลา <strong id="summaryEta" class="text-slate-700">--:-- น.</strong></span>
+                  <span>•</span>
+                  <span id="summaryDestName" class="truncate max-w-[170px] sm:max-w-[230px]">จุดหมาย</span>
+                </div>
+              </div>
+
+              <a id="openGoogleMapsBtn" href="#" target="_blank" rel="noopener noreferrer"
+                class="shrink-0 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>
+                <span>นำทาง</span>
+              </a>
+            </div>
+
+            <!-- ตัวเลือกเส้นทางทางเลือก (หากมีมากกว่า 1 เส้นทาง) -->
+            <div id="altRoutesContainer" class="hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2 pt-1.5"></div>
+          </div>
+
+          <!-- เนื้อหาที่เลื่อนขึ้นลงได้ (สรุปปั๊ม + ตัวกรอง + รายชื่อปั๊ม) -->
+          <div id="sheetScrollBody" class="flex-1 overflow-y-auto px-4 py-3 safe-bottom space-y-3">
+
+            <!-- แถบควบคุมรัศมีการค้นหาปั๊ม & จำนวนรวม -->
+            <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200/70">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="flex items-center gap-2">
+                  <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M13 10h2a2 2 0 0 1 2 2v3a2 2 0 0 0 4 0V9l-3-3"/><path d="M3 22h10"/></svg>
+                  </div>
+                  <div>
+                    <h3 class="font-display font-bold text-sm text-slate-800">
+                      ปั๊มน้ำมันตามเส้นทาง <span id="totalStationsBadge" class="ml-1 px-2 py-0.5 rounded-full bg-blue-600 text-white text-xs">0</span>
+                    </h3>
+                    <p class="text-[11px] text-slate-500">เลือกปั๊มเพื่อดูตำแหน่งหรือนำทางต่อ</p>
+                  </div>
+                </div>
+
+                <!-- ปุ่มเลือกรัศมีจากเส้นทาง -->
+                <div class="flex items-center bg-white rounded-xl p-0.5 border border-slate-200 text-[11px] font-semibold">
+                  <button type="button" data-radius="200" class="radius-btn px-2 py-1 rounded-lg text-slate-500 transition">200ม.</button>
+                  <button type="button" data-radius="500" class="radius-btn px-2 py-1 rounded-lg bg-blue-600 text-white shadow-xs transition">500ม.</button>
+                  <button type="button" data-radius="1000" class="radius-btn px-2 py-1 rounded-lg text-slate-500 transition">1กม.</button>
+                </div>
+              </div>
+
+              <!-- สถานะการโหลดข้อมูลปั๊มน้ำมัน (Overpass API) -->
+              <div id="stationsLoadingState" class="hidden py-3 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <div class="w-4 h-4 border-2 border-slate-300 border-t-blue-600 rounded-full animate-spin"></div>
+                <span id="stationsLoadingText">กำลังค้นหาปั๊มน้ำมันตามแนวเส้นทาง...</span>
+              </div>
+
+              <!-- กรณีดึงข้อมูลปั๊มไม่สำเร็จ -->
+              <div id="stationsErrorState" class="hidden py-2.5 px-3 rounded-xl bg-rose-50 border border-rose-200 text-center">
+                <p class="text-xs text-rose-700 font-medium mb-2">ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ข้อมูลปั๊มได้ชั่วคราว</p>
+                <div class="flex items-center justify-center gap-2">
+                  <button type="button" id="retryStationsBtn" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 transition">
+                    ลองใหม่อีกครั้ง
+                  </button>
+                  <button type="button" id="useMockStationsBtn" class="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-100 transition">
+                    จำลองข้อมูลปั๊ม
+                  </button>
+                </div>
+              </div>
+
+              <!-- ชิปสรุปจำนวนแยกตามแบรนด์ปั๊มน้ำมัน -->
+              <div id="brandSummaryChips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1"></div>
+            </div>
+
+            <!-- รายการปั๊มน้ำมันเรียงตามลำดับการเดินทาง -->
+            <div id="stationListContainer" class="space-y-2 pb-4"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Leaflet JS (Primary + Fallback Loader) -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <script>
+    /**
+     * ============================================================================
+     * FuelRoute TH - Complete Mobile-First Navigation & Fuel Station Summary App
+     * ============================================================================
+     */
+
+    // -------------------- 1. CONFIGURATION & BRAND DEFINITIONS --------------------
+    const DEFAULT_BKK_COORDS = {
+      lat: 13.7649,
+      lon: 100.5383,
+      name: 'อนุสาวรีย์ชัยสมรภูมิ กรุงเทพฯ'
+    };
+
+    // เซิร์ฟเวอร์ Overpass API 4 Mirrors สำหรับระบบสลับอัตโนมัติ (Anti-Timeout)
+    const OVERPASS_ENDPOINTS = [
+      { name: 'Overpass DE', url: 'https://overpass-api.de/api/interpreter' },
+      { name: 'Kumi Systems', url: 'https://overpass.kumi.systems/api/interpreter' },
+      { name: 'Mail.ru OSM', url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter' },
+      { name: 'Private Coffee', url: 'https://overpass.private.coffee/api/interpreter' }
+    ];
+
+    // แบรนด์ปั๊มน้ำมันในประเทศไทย
+    const FUEL_BRANDS = {
+      ptt: {
+        id: 'ptt',
+        name: 'ปตท. (PTT)',
+        short: 'PTT',
+        color: '#0284c7',
+        bgLight: '#e0f2fe',
+        textDark: '#0369a1',
+        keywords: ['ptt', 'ปตท', 'ป.ต.ท', 'ptt station', 'จิฟฟี่', 'jiffy']
+      },
+      bangchak: {
+        id: 'bangchak',
+        name: 'บางจาก',
+        short: 'BCP',
+        color: '#16a34a',
+        bgLight: '#dcfce7',
+        textDark: '#15803d',
+        keywords: ['bangchak', 'บางจาก', 'bcp', 'อินทนิล', 'inthanin']
+      },
+      shell: {
+        id: 'shell',
+        name: 'เชลล์ (Shell)',
+        short: 'SHELL',
+        color: '#eab308',
+        bgLight: '#fef9c3',
+        textDark: '#a16207',
+        keywords: ['shell', 'เชลล์']
+      },
+      pt: {
+        id: 'pt',
+        name: 'พีที (PT)',
+        short: 'PT',
+        color: '#15803d',
+        bgLight: '#dcfce7',
+        textDark: '#14532d',
+        keywords: ['pt', 'พีที', 'พี.ที', 'ptg', 'max mart', 'พันธุ์ไทย']
+      },
+      caltex: {
+        id: 'caltex',
+        name: 'คาลเท็กซ์',
+        short: 'CALTEX',
+        color: '#dc2626',
+        bgLight: '#fee2e2',
+        textDark: '#b91c1c',
+        keywords: ['caltex', 'คาลเท็กซ์']
+      },
+      esso: {
+        id: 'esso',
+        name: 'เอสโซ่ (Esso)',
+        short: 'ESSO',
+        color: '#ef4444',
+        bgLight: '#fee2e2',
+        textDark: '#991b1b',
+        keywords: ['esso', 'เอสโซ่']
+      },
+      susco: {
+        id: 'susco',
+        name: 'ซัสโก้ (Susco)',
+        short: 'SUSCO',
+        color: '#ea580c',
+        bgLight: '#ffedd5',
+        textDark: '#c2410c',
+        keywords: ['susco', 'ซัสโก้']
+      },
+      other: {
+        id: 'other',
+        name: 'ปั๊มอื่นๆ',
+        short: 'FUEL',
+        color: '#64748b',
+        bgLight: '#f1f5f9',
+        textDark: '#334155',
+        keywords: []
+      }
+    };
+
+    // รูปแบบแผนที่ 4 แบบที่ตรวจสอบแล้วว่าโหลดได้บนเบราว์เซอร์และ Capacitor WebView
+    const MAP_LAYERS = [
+      {
+        id: 'voyager',
+        name: 'แผนที่มาตรฐาน (Voyager)',
+        shortName: 'Voyager',
+        desc: 'อ่านง่าย สบายตา แนะนำสำหรับการนำทาง',
+        previewBg: 'linear-gradient(135deg, #f8fafc 0%, #dbeafe 100%)',
+        url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19
+      },
+      {
+        id: 'osm',
+        name: 'แผนที่ถนนละเอียด (OSM)',
+        shortName: 'OSM ถนน',
+        desc: 'แสดงซอยและจุดสำคัญครบถ้วน',
+        previewBg: 'linear-gradient(135deg, #fef3c7 0%, #dcfce7 100%)',
+        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        attribution: '&copy; OpenStreetMap contributors',
+        subdomains: '',
+        maxZoom: 19
+      },
+      {
+        id: 'satellite',
+        name: 'ภาพถ่ายดาวเทียม (Satellite)',
+        shortName: 'ดาวเทียม',
+        desc: 'ภาพถ่ายจริงพร้อมป้ายชื่อถนนและสถานที่',
+        previewBg: 'linear-gradient(135deg, #064e3b 0%, #1e3a8a 100%)',
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        overlayUrl: 'https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png',
+        overlaySubdomains: 'abcd',
+        attribution: 'Tiles &copy; Esri &copy; CARTO',
+        subdomains: '',
+        maxZoom: 18
+      },
+      {
+        id: 'dark',
+        name: 'โหมดกลางคืน (Dark Mode)',
+        shortName: 'กลางคืน',
+        desc: 'ลดแสงจ้าขณะขับรถในเวลากลางคืน',
+        previewBg: 'linear-gradient(135deg, #0f172a 0%, #334155 100%)',
+        url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19
+      }
+    ];
+
+    // -------------------- 2. APPLICATION STATE --------------------
+    const state = {
+      map: null,
+      currentBaseLayer: null,
+      currentOverlayLayer: null,
+      tileLayerIndex: 0,
+      tileErrorCount: 0,
+      layerMenuOpen: false,
+
+      origin: null,          // { lat, lon, name }
+      destination: null,     // { lat, lon, name }
+      userMarker: null,
+      destMarker: null,
+
+      routes: [],            // เส้นทางทั้งหมดจาก OSRM
+      activeRouteIndex: 0,
+      routeLayers: [],
+
+      rawStations: [],       // ข้อมูลปั๊มดิบจาก Overpass
+      filteredStations: [],  // ปั๊มที่อยู่ในรัศมีเส้นทาง
+      stationMarkers: [],
+      stationCache: new Map(), // Memory Cache เก็บผลลัพธ์ตามพิกัดเส้นทาง
+      searchRadius: 500,     // เมตร (200 / 500 / 1000)
+      selectedBrand: 'all',  // 'all' หรือ brand id
+
+      pinDropMode: false,
+      sheetState: 'collapsed', // 'collapsed' | 'half' | 'expanded'
+      searchDebounce: null
+    };
+
+    // -------------------- 3. SAFE LEAFLET LOADER & INITIALIZATION --------------------
+    function ensureLeafletLoaded() {
+      return new Promise((resolve, reject) => {
+        if (window.L && typeof window.L.map === 'function') {
+          resolve(window.L);
+          return;
+        }
+        const fallbackScript = document.createElement('script');
+        fallbackScript.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
+        fallbackScript.crossOrigin = '';
+        fallbackScript.onload = () => {
+          if (window.L) resolve(window.L);
+          else reject(new Error('Leaflet failed to initialize'));
+        };
+        fallbackScript.onerror = () => reject(new Error('Failed to load Leaflet from CDNs'));
+        document.head.appendChild(fallbackScript);
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      initCapacitorHelpers();
+
+      try {
+        await ensureLeafletLoaded();
+        initMap();
+        renderLayerMenuOptions();
+        initBottomSheet();
+        bindEvents();
+        locateUser(true);
+      } catch (err) {
+        console.error('Map boot error:', err);
+        showToast('ไม่สามารถโหลดแผนที่ได้ กรุณาตรวจสอบอินเทอร์เน็ต', 'error');
+      }
+    });
+
+    function initCapacitorHelpers() {
+      try {
+        if (window.Capacitor?.Plugins?.StatusBar) {
+          window.Capacitor.Plugins.StatusBar.setOverlaysWebView({ overlay: true });
+        }
+      } catch (err) {
+        console.warn('StatusBar plugin not available:', err);
+      }
+    }
+
+    function initMap() {
+      const mapEl = document.getElementById('map');
+
+      state.map = L.map(mapEl, {
+        center: [DEFAULT_BKK_COORDS.lat, DEFAULT_BKK_COORDS.lon],
+        zoom: 13,
+        zoomControl: false,
+        tap: true
+      });
+
+      setTileLayer(0, false);
+
+      // บังคับคำนวณขนาดแผนที่ทันทีและตามช่วงเวลา เพื่อป้องกันแผนที่ขาวใน WebView
+      const safeInvalidate = () => {
+        if (state.map) state.map.invalidateSize({ animate: false });
+      };
+      safeInvalidate();
+      setTimeout(safeInvalidate, 120);
+      setTimeout(safeInvalidate, 450);
+      setTimeout(safeInvalidate, 1000);
+
+      window.addEventListener('resize', safeInvalidate);
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => safeInvalidate());
+        ro.observe(mapEl);
+      }
+
+      // อัปเดตพิกัดกลางจอเมื่ออยู่ในโหมด Pin-Drop
+      state.map.on('movestart', () => {
+        if (state.pinDropMode) {
+          document.getElementById('centerPinIcon').classList.add('pin-lifting');
+        }
+      });
+
+      state.map.on('moveend', () => {
+        if (state.pinDropMode) {
+          document.getElementById('centerPinIcon').classList.remove('pin-lifting');
+          updatePinDropCoordsDisplay();
+        }
+      });
+
+      // แตะบนแผนที่เพื่อปิดผลการค้นหา ปิดเมนู Layer หรือปักหมุด
+      state.map.on('click', (e) => {
+        hideSearchResults();
+        closeLayerMenu();
+        if (state.pinDropMode) {
+          state.map.panTo(e.latlng, { animate: true });
+        }
+      });
+    }
+
+    // -------------------- 3.1 LAYER SWITCHER & POPOVER MENU --------------------
+    function renderLayerMenuOptions() {
+      const listEl = document.getElementById('layerOptionsList');
+      if (!listEl) return;
+
+      listEl.innerHTML = MAP_LAYERS.map((layer, idx) => {
+        const isActive = idx === state.tileLayerIndex;
+        return `
+          <button type="button" data-layer-idx="${idx}"
+            class="layer-option-btn w-full text-left px-2.5 py-2 rounded-xl flex items-center gap-2.5 transition ${
+              isActive
+                ? 'bg-blue-50/90 border border-blue-200 text-blue-900'
+                : 'hover:bg-slate-50 border border-transparent text-slate-700'
+            }">
+            <span class="w-8 h-8 rounded-lg shrink-0 border border-slate-300/80 shadow-inner" style="background: ${layer.previewBg};"></span>
+            <span class="flex-1 min-w-0">
+              <span class="block text-xs font-bold truncate">${layer.name}</span>
+              <span class="block text-[10px] text-slate-500 truncate">${layer.desc}</span>
+            </span>
+            ${isActive
+              ? '<svg class="w-4 h-4 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+              : ''
+            }
+          </button>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.layer-option-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx = parseInt(btn.dataset.layerIdx, 10);
+          setTileLayer(idx, true);
+          closeLayerMenu();
+        });
+      });
+
+      const badge = document.getElementById('activeLayerBadge');
+      if (badge && MAP_LAYERS[state.tileLayerIndex]) {
+        badge.textContent = MAP_LAYERS[state.tileLayerIndex].shortName;
+      }
+    }
+
+    function toggleLayerMenu(e) {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (state.layerMenuOpen) {
+        closeLayerMenu();
+      } else {
+        openLayerMenu();
+      }
+    }
+
+    function openLayerMenu() {
+      hideSearchResults();
+      renderLayerMenuOptions();
+      const menu = document.getElementById('layerPopoverMenu');
+      const btn = document.getElementById('toggleLayerBtn');
+      if (menu) menu.classList.remove('hidden');
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'true');
+        btn.classList.add('ring-2', 'ring-blue-500', 'text-blue-600');
+      }
+      state.layerMenuOpen = true;
+    }
+
+    function closeLayerMenu() {
+      const menu = document.getElementById('layerPopoverMenu');
+      const btn = document.getElementById('toggleLayerBtn');
+      if (menu) menu.classList.add('hidden');
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.classList.remove('ring-2', 'ring-blue-500', 'text-blue-600');
+      }
+      state.layerMenuOpen = false;
+    }
+
+    function setTileLayer(index, notifyUser = false) {
+      if (!state.map) return;
+
+      // ลบ Layer เก่าออกอย่างปลอดภัย
+      if (state.currentBaseLayer && state.map.hasLayer(state.currentBaseLayer)) {
+        state.map.removeLayer(state.currentBaseLayer);
+      }
+      if (state.currentOverlayLayer && state.map.hasLayer(state.currentOverlayLayer)) {
+        state.map.removeLayer(state.currentOverlayLayer);
+      }
+      state.currentBaseLayer = null;
+      state.currentOverlayLayer = null;
+      state.tileErrorCount = 0;
+
+      const cfg = MAP_LAYERS[index] || MAP_LAYERS[0];
+      const baseOptions = {
+        attribution: cfg.attribution,
+        maxZoom: cfg.maxZoom || 19
+      };
+      if (cfg.subdomains) {
+        baseOptions.subdomains = cfg.subdomains;
+      }
+
+      const baseLayer = L.tileLayer(cfg.url, baseOptions);
+
+      // ป้องกันพื้นขาว: หากกระเบื้องแผนที่โหลดล้มเหลวเกิน 4 แผ่น ให้สลับกลับไปยัง Layer สำรองอัตโนมัติ
+      baseLayer.on('tileerror', () => {
+        state.tileErrorCount++;
+        if (state.tileErrorCount >= 4) {
+          state.tileErrorCount = 0;
+          const fallbackIdx = index === 0 ? 1 : 0;
+          showToast(`ไม่สามารถโหลด "${cfg.shortName}" ได้ สลับเป็นแผนที่สำรองอัตโนมัติ`, 'warning');
+          setTileLayer(fallbackIdx, false);
+        }
+      });
+
+      baseLayer.addTo(state.map);
+      state.currentBaseLayer = baseLayer;
+
+      // กรณีเป็นภาพถ่ายดาวเทียม ให้ซ้อนป้ายชื่อถนน/สถานที่ไว้ด้านบน
+      if (cfg.overlayUrl) {
+        const overlayOptions = {
+          maxZoom: cfg.maxZoom || 18,
+          pane: 'overlayPane'
+        };
+        if (cfg.overlaySubdomains) {
+          overlayOptions.subdomains = cfg.overlaySubdomains;
+        }
+        const overlayLayer = L.tileLayer(cfg.overlayUrl, overlayOptions);
+        overlayLayer.addTo(state.map);
+        state.currentOverlayLayer = overlayLayer;
+      }
+
+      state.tileLayerIndex = index;
+      renderLayerMenuOptions();
+
+      // บังคับรีเฟรชขนาดแผนที่ทุกครั้งหลังเปลี่ยน Layer
+      setTimeout(() => {
+        if (state.map) state.map.invalidateSize({ animate: false });
+      }, 60);
+
+      if (notifyUser) {
+        showToast(`เปลี่ยนรูปแบบแผนที่เป็น: ${cfg.name}`, 'info');
+      }
+    }
+
+    // -------------------- 4. GEOLOCATION (CAPACITOR + WEB API) --------------------
+    async function locateUser(isInitial = false) {
+      updateGpsBadge('searching');
+
+      try {
+        let coords = null;
+
+        // 1) ตรวจสอบ Capacitor Geolocation Plugin ก่อน (สำหรับ Native Mobile App)
+        if (window.Capacitor?.Plugins?.Geolocation) {
+          const perm = await window.Capacitor.Plugins.Geolocation.requestPermissions();
+          if (perm.location === 'granted' || perm.coarseLocation === 'granted') {
+            const pos = await window.Capacitor.Plugins.Geolocation.getCurrentPosition({
+              enableHighAccuracy: true,
+              timeout: 8000
+            });
+            coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+          }
+        }
+
+        // 2) Fallback ไปใช้ Standard Web Geolocation API
+        if (!coords && 'geolocation' in navigator) {
+          coords = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+              (err) => reject(err),
+              { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+            );
+          });
+        }
+
+        if (!coords) throw new Error('Geolocation unavailable');
+
+        updateGpsBadge('active');
+        setOriginPoint(coords.lat, coords.lon, 'ตำแหน่งปัจจุบันของคุณ', isInitial);
+        if (!isInitial) showToast('อัปเดตตำแหน่งปัจจุบันแล้ว', 'success');
+      } catch (err) {
+        console.warn('Geolocation error:', err);
+        updateGpsBadge('fallback');
+        if (!state.origin) {
+          setOriginPoint(DEFAULT_BKK_COORDS.lat, DEFAULT_BKK_COORDS.lon, DEFAULT_BKK_COORDS.name, true);
+          showToast('ไม่พบสัญญาณ GPS ใช้พิกัดเริ่มต้นที่กรุงเทพฯ แทน', 'info');
+        } else if (!isInitial) {
+          showToast('ไม่สามารถเข้าถึง GPS ได้ กรุณาเปิดสิทธิ์ตำแหน่ง', 'error');
+        }
+      }
+    }
+
+    function updateGpsBadge(status) {
+      const badge = document.getElementById('gpsStatusBadge');
+      if (status === 'searching') {
+        badge.className = 'inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/70';
+        badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> กำลังหาพิกัด...';
+      } else if (status === 'active') {
+        badge.className = 'inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70';
+        badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> GPS พร้อมใช้งาน';
+      } else {
+        badge.className = 'inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200';
+        badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> พิกัดจำลอง';
+      }
+    }
+
+    // -------------------- 5. SETTING ORIGIN & DESTINATION --------------------
+    function setOriginPoint(lat, lon, name, centerMap = true) {
+      state.origin = { lat, lon, name };
+      const originInput = document.getElementById('originInput');
+      originInput.value = name;
+      document.getElementById('clearOriginBtn').classList.remove('hidden');
+
+      if (state.userMarker) {
+        state.map.removeLayer(state.userMarker);
+      }
+
+      const userIcon = L.divIcon({
+        className: 'custom-user-marker',
+        html: `
+          <div class="relative w-7 h-7 flex items-center justify-center">
+            <span class="user-pulse-ring absolute w-7 h-7 rounded-full bg-blue-500/40"></span>
+            <span class="relative w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md"></span>
+          </div>
+        `,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14]
+      });
+
+      state.userMarker = L.marker([lat, lon], { icon: userIcon, zIndexOffset: 900 })
+        .addTo(state.map)
+        .bindPopup(`<div class="p-2.5 text-xs font-semibold text-slate-800">จุดเริ่มต้น: ${escapeHtml(name)}</div>`);
+
+      if (centerMap && !state.destination) {
+        state.map.setView([lat, lon], 14, { animate: true });
+      }
+
+      if (state.origin && state.destination) {
+        calculateRoute();
+      }
+    }
+
+    function setDestinationPoint(lat, lon, name) {
+      state.destination = { lat, lon, name };
+      const destInput = document.getElementById('destInput');
+      destInput.value = name;
+      document.getElementById('clearDestBtn').classList.remove('hidden');
+      hideSearchResults();
+
+      if (state.destMarker) {
+        state.map.removeLayer(state.destMarker);
+      }
+
+      const destIcon = L.divIcon({
+        className: 'custom-dest-marker',
+        html: `
+          <div class="flex flex-col items-center -mt-7">
+            <div class="w-8 h-8 rounded-full bg-rose-600 border-3 border-white shadow-lg flex items-center justify-center text-white">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
+            </div>
+            <div class="w-1 h-2 bg-rose-600 rounded-b-full -mt-0.5"></div>
+          </div>
+        `,
+        iconSize: [32, 38],
+        iconAnchor: [16, 36]
+      });
+
+      state.destMarker = L.marker([lat, lon], { icon: destIcon, zIndexOffset: 950 })
+        .addTo(state.map)
+        .bindPopup(`<div class="p-2.5 text-xs font-semibold text-slate-800">จุดหมาย: ${escapeHtml(name)}</div>`);
+
+      if (state.origin && state.destination) {
+        calculateRoute();
+      } else {
+        state.map.setView([lat, lon], 14, { animate: true });
+      }
+    }
+
+    // -------------------- 6. ROUTING ENGINE (OSRM API) --------------------
+    async function calculateRoute() {
+      if (!state.origin || !state.destination) return;
+
+      document.getElementById('emptyStateView').classList.add('hidden');
+      document.getElementById('routeSummaryView').classList.add('hidden');
+      document.getElementById('loadingRouteView').classList.remove('hidden');
+      setSheetState('half');
+
+      clearRouteLayers();
+      clearStationMarkers();
+
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${state.origin.lon},${state.origin.lat};${state.destination.lon},${state.destination.lat}?overview=full&geometries=geojson&alternatives=true`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
+        const data = await res.json();
+
+        if (!data.routes || data.routes.length === 0) {
+          throw new Error('ไม่พบเส้นทางรถยนต์ระหว่างจุดเริ่มต้นและจุดหมาย');
+        }
+
+        state.routes = data.routes;
+        state.activeRouteIndex = 0;
+
+        renderAltRoutesSelector();
+        selectRoute(0);
+      } catch (err) {
+        console.error('OSRM routing error:', err);
+        document.getElementById('loadingRouteView').classList.add('hidden');
+        document.getElementById('emptyStateView').classList.remove('hidden');
+        showToast('ไม่สามารถคำนวณเส้นทางได้ กรุณาลองใหม่อีกครั้ง', 'error');
+      }
+    }
+
+    function renderAltRoutesSelector() {
+      const container = document.getElementById('altRoutesContainer');
+      if (state.routes.length <= 1) {
+        container.classList.add('hidden');
+        container.innerHTML = '';
+        return;
+      }
+
+      container.classList.remove('hidden');
+      container.innerHTML = state.routes.map((r, idx) => {
+        const km = (r.distance / 1000).toFixed(1);
+        const dur = formatDuration(r.duration);
+        const isActive = idx === state.activeRouteIndex;
+        return `
+          <button type="button" data-route-idx="${idx}" class="alt-route-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+            isActive
+              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+          }">
+            เส้นทาง ${idx + 1} • ${dur} (${km} กม.)
+          </button>
+        `;
+      }).join('');
+
+      container.querySelectorAll('.alt-route-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.dataset.routeIdx, 10);
+          selectRoute(idx);
+        });
+      });
+    }
+
+    function selectRoute(index) {
+      state.activeRouteIndex = index;
+      const route = state.routes[index];
+      if (!route) return;
+
+      renderAltRoutesSelector();
+      clearRouteLayers();
+
+      state.routes.forEach((r, idx) => {
+        const isSelected = idx === index;
+        const latLngs = r.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+
+        if (isSelected) {
+          const borderLine = L.polyline(latLngs, {
+            color: '#1e3a8a',
+            weight: 9,
+            opacity: 0.35,
+            lineCap: 'round',
+            lineJoin: 'round'
+          }).addTo(state.map);
+
+          const mainLine = L.polyline(latLngs, {
+            color: '#2563eb',
+            weight: 6,
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round'
+          }).addTo(state.map);
+
+          state.routeLayers.push(borderLine, mainLine);
+
+          state.map.fitBounds(mainLine.getBounds(), {
+            paddingTopLeft: [36, 175],
+            paddingBottomRight: [36, 260],
+            animate: true
+          });
+        } else {
+          const altLine = L.polyline(latLngs, {
+            color: '#94a3b8',
+            weight: 5,
+            opacity: 0.65,
+            dashArray: '8, 8',
+            lineCap: 'round'
+          }).addTo(state.map);
+
+          altLine.on('click', () => selectRoute(idx));
+          state.routeLayers.push(altLine);
+        }
+      });
+
+      const distKm = (route.distance / 1000).toFixed(1);
+      const durText = formatDuration(route.duration);
+      const etaDate = new Date(Date.now() + route.duration * 1000);
+      const etaText = etaDate.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+
+      document.getElementById('summaryDuration').textContent = durText;
+      document.getElementById('summaryDistance').textContent = `(${distKm} กม.)`;
+      document.getElementById('summaryEta').textContent = `${etaText} น.`;
+      document.getElementById('summaryDestName').textContent = state.destination.name;
+
+      const gmapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${state.origin.lat},${state.origin.lon}&destination=${state.destination.lat},${state.destination.lon}&travelmode=driving`;
+      document.getElementById('openGoogleMapsBtn').href = gmapsUrl;
+
+      document.getElementById('loadingRouteView').classList.add('hidden');
+      document.getElementById('routeSummaryView').classList.remove('hidden');
+
+      fetchGasStationsAlongRoute(false);
+    }
+
+    function clearRouteLayers() {
+      state.routeLayers.forEach(layer => state.map.removeLayer(layer));
+      state.routeLayers = [];
+    }
+
+    // -------------------- 7. GAS STATIONS ALONG ROUTE (ANTI-TIMEOUT OVERPASS ENGINE) --------------------
+    async function fetchGasStationsAlongRoute(forceRefresh = false) {
+      const route = state.routes[state.activeRouteIndex];
+      if (!route) return;
+
+      const coords = route.geometry.coordinates; // [lon, lat]
+      if (!coords || coords.length === 0) return;
+
+      const loadingEl = document.getElementById('stationsLoadingState');
+      const loadingTextEl = document.getElementById('stationsLoadingText');
+      const errorEl = document.getElementById('stationsErrorState');
+      const chipsEl = document.getElementById('brandSummaryChips');
+      const listEl = document.getElementById('stationListContainer');
+
+      errorEl.classList.add('hidden');
+
+      const cacheKey = `${coords[0][0].toFixed(3)},${coords[0][1].toFixed(3)}_${coords[coords.length - 1][0].toFixed(3)},${coords[coords.length - 1][1].toFixed(3)}_${Math.round(route.distance)}`;
+
+      if (!forceRefresh && state.stationCache.has(cacheKey)) {
+        state.rawStations = state.stationCache.get(cacheKey);
+        state.selectedBrand = 'all';
+        filterAndRenderStations();
+        return;
+      }
+
+      loadingEl.classList.remove('hidden');
+      chipsEl.innerHTML = '';
+      listEl.innerHTML = '';
+
+      try {
+        const chunkBBoxes = buildRouteBoundingBoxes(coords, route.distance);
+        const elementMap = new Map();
+
+        for (let i = 0; i < chunkBBoxes.length; i++) {
+          const bbox = chunkBBoxes[i];
+          const progressPrefix = chunkBBoxes.length > 1 ? `(ช่วงที่ ${i + 1}/${chunkBBoxes.length}) ` : '';
+          loadingTextEl.textContent = `${progressPrefix}กำลังค้นหาปั๊มน้ำมันตามแนวเส้นทาง...`;
+
+          const query = `[out:json][timeout:10];nwr["amenity"="fuel"](${bbox.south},${bbox.west},${bbox.north},${bbox.east});out center tags;`;
+          const data = await queryOverpassWithMirrors(query, (mirrorName) => {
+            loadingTextEl.textContent = `${progressPrefix}กำลังเชื่อมต่อ ${mirrorName}...`;
+          });
+
+          if (data && Array.isArray(data.elements)) {
+            data.elements.forEach(el => {
+              const uid = `${el.type}_${el.id}`;
+              if (!elementMap.has(uid)) {
+                elementMap.set(uid, el);
+              }
+            });
+          }
+        }
+
+        const parsed = [];
+        elementMap.forEach(el => {
+          const lat = el.lat ?? el.center?.lat;
+          const lon = el.lon ?? el.center?.lon;
+          if (!lat || !lon) return;
+
+          const tags = el.tags || {};
+          const brandObj = detectFuelBrand(tags);
+          const displayName = tags['name:th'] || tags.name || tags.brand || tags.operator || `สถานีบริการน้ำมัน ${brandObj.name}`;
+
+          parsed.push({
+            id: `${el.type}_${el.id}`,
+            lat,
+            lon,
+            name: displayName,
+            brand: brandObj,
+            address: tags['addr:full'] || tags['addr:street'] || tags['addr:district'] || '',
+            openingHours: tags.opening_hours || '',
+            hasEv: tags['fuel:electricity'] === 'yes' || tags['socket:type2'] !== undefined
+          });
+        });
+
+        state.rawStations = parsed;
+        state.stationCache.set(cacheKey, parsed);
+        state.selectedBrand = 'all';
+        loadingEl.classList.add('hidden');
+        filterAndRenderStations();
+      } catch (err) {
+        console.error('Overpass query failed across all mirrors:', err);
+        loadingEl.classList.add('hidden');
+        errorEl.classList.remove('hidden');
+      }
+    }
+
+    function buildRouteBoundingBoxes(coords, totalDistanceMeters) {
+      const targetChunks = Math.min(4, Math.max(1, Math.ceil(totalDistanceMeters / 100000)));
+      const chunkSize = Math.ceil(coords.length / targetChunks);
+      const pad = 0.014; // ~1.5 กม.
+      const boxes = [];
+
+      for (let i = 0; i < coords.length; i += chunkSize) {
+        const slice = coords.slice(i, Math.min(coords.length, i + chunkSize + 1));
+        let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+        for (let j = 0; j < slice.length; j++) {
+          const [lon, lat] = slice[j];
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+          if (lon < minLon) minLon = lon;
+          if (lon > maxLon) maxLon = lon;
+        }
+        boxes.push({
+          south: (minLat - pad).toFixed(5),
+          west: (minLon - pad).toFixed(5),
+          north: (maxLat + pad).toFixed(5),
+          east: (maxLon + pad).toFixed(5)
+        });
+      }
+      return boxes;
+    }
+
+    async function queryOverpassWithMirrors(query, onAttemptCallback) {
+      let lastError = null;
+      for (const mirror of OVERPASS_ENDPOINTS) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8500);
+        try {
+          if (onAttemptCallback) onAttemptCallback(mirror.name);
+          const res = await fetch(mirror.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: 'data=' + encodeURIComponent(query),
+            signal: controller.signal
+          });
+          clearTimeout(timeoutId);
+          if (!res.ok) throw new Error(`${mirror.name} HTTP ${res.status}`);
+          return await res.json();
+        } catch (err) {
+          clearTimeout(timeoutId);
+          lastError = err;
+          console.warn(`Mirror ${mirror.name} failed:`, err.message);
+        }
+      }
+      throw lastError || new Error('All Overpass mirrors timed out');
+    }
+
+    function generateMockStationsAlongRoute() {
+      const route = state.routes[state.activeRouteIndex];
+      if (!route) return;
+      const coords = route.geometry.coordinates;
+      const brandKeys = ['ptt', 'bangchak', 'shell', 'pt', 'caltex', 'susco'];
+      const mockCount = Math.min(10, Math.max(4, Math.floor(route.distance / 12000)));
+      const generated = [];
+
+      for (let i = 1; i <= mockCount; i++) {
+        const ratio = i / (mockCount + 1);
+        const idx = Math.min(coords.length - 1, Math.floor(coords.length * ratio));
+        const [lon, lat] = coords[idx];
+        const bKey = brandKeys[i % brandKeys.length];
+        const brandObj = FUEL_BRANDS[bKey];
+        const offsetLat = (i % 2 === 0 ? 0.0008 : -0.0008);
+        const offsetLon = (i % 2 === 0 ? -0.0006 : 0.0006);
+
+        generated.push({
+          id: `mock_${i}`,
+          lat: lat + offsetLat,
+          lon: lon + offsetLon,
+          name: `สถานีบริการน้ำมัน ${brandObj.name} (สาขา กม.${Math.round((route.distance * ratio) / 1000)})`,
+          brand: brandObj,
+          address: 'ติดถนนเส้นทางหลัก (ข้อมูลจำลอง)',
+          openingHours: '24/7',
+          hasEv: i % 2 === 0
+        });
+      }
+
+      state.rawStations = generated;
+      state.selectedBrand = 'all';
+      document.getElementById('stationsErrorState').classList.add('hidden');
+      filterAndRenderStations();
+      showToast('แสดงข้อมูลปั๊มน้ำมันจำลองตามเส้นทางแล้ว', 'info');
+    }
+
+    function detectFuelBrand(tags) {
+      const combined = `${tags.brand || ''} ${tags.operator || ''} ${tags.name || ''} ${tags['name:th'] || ''} ${tags['name:en'] || ''}`.toLowerCase();
+      for (const key of Object.keys(FUEL_BRANDS)) {
+        if (key === 'other') continue;
+        const brand = FUEL_BRANDS[key];
+        if (brand.keywords.some(kw => combined.includes(kw))) {
+          return brand;
+        }
+      }
+      return FUEL_BRANDS.other;
+    }
+
+    function filterAndRenderStations() {
+      const route = state.routes[state.activeRouteIndex];
+      if (!route) return;
+
+      const coords = route.geometry.coordinates;
+      const sampled = samplePolylinePoints(coords, 120);
+
+      const matched = [];
+      for (const st of state.rawStations) {
+        const info = getNearestRouteInfo(st.lat, st.lon, sampled);
+        if (info.distanceMeters <= state.searchRadius) {
+          matched.push({
+            ...st,
+            distFromRoute: Math.round(info.distanceMeters),
+            progressKm: ((info.routeFraction * route.distance) / 1000).toFixed(1),
+            routeFraction: info.routeFraction,
+            roadSide: info.roadSide
+          });
+        }
+      }
+
+      matched.sort((a, b) => a.routeFraction - b.routeFraction);
+      state.filteredStations = matched;
+
+      renderBrandSummary();
+      renderStationListAndMarkers();
+    }
+
+    function renderBrandSummary() {
+      const totalBadge = document.getElementById('totalStationsBadge');
+      const chipsEl = document.getElementById('brandSummaryChips');
+      totalBadge.textContent = state.filteredStations.length;
+
+      const counts = {};
+      state.filteredStations.forEach(st => {
+        counts[st.brand.id] = (counts[st.brand.id] || 0) + 1;
+      });
+
+      const sortedBrandIds = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+
+      let html = `
+        <button type="button" data-brand="all" class="brand-chip shrink-0 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${
+          state.selectedBrand === 'all'
+            ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
+            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+        }">
+          <span>ทั้งหมด</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px] ${state.selectedBrand === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'}">${state.filteredStations.length}</span>
+        </button>
+      `;
+
+      sortedBrandIds.forEach(bId => {
+        const b = FUEL_BRANDS[bId];
+        const count = counts[bId];
+        const isSelected = state.selectedBrand === bId;
+        html += `
+          <button type="button" data-brand="${bId}" class="brand-chip shrink-0 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${
+            isSelected
+              ? 'ring-2 ring-offset-1 shadow-xs'
+              : 'bg-white hover:opacity-90'
+          }" style="border-color: ${b.color}; background-color: ${isSelected ? b.color : b.bgLight}; color: ${isSelected ? '#ffffff' : b.textDark};">
+            <span class="w-2 h-2 rounded-full" style="background-color: ${isSelected ? '#ffffff' : b.color};"></span>
+            <span>${b.name}</span>
+            <span class="px-1.5 rounded-full text-[10px] font-bold" style="background-color: ${isSelected ? 'rgba(255,255,255,0.25)' : '#ffffff'}; color: ${isSelected ? '#ffffff' : b.textDark};">${count}</span>
+          </button>
+        `;
+      });
+
+      chipsEl.innerHTML = html;
+
+      chipsEl.querySelectorAll('.brand-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          state.selectedBrand = chip.dataset.brand;
+          renderBrandSummary();
+          renderStationListAndMarkers();
+        });
+      });
+    }
+
+    function renderStationListAndMarkers() {
+      clearStationMarkers();
+
+      const listEl = document.getElementById('stationListContainer');
+      const visibleStations = state.selectedBrand === 'all'
+        ? state.filteredStations
+        : state.filteredStations.filter(s => s.brand.id === state.selectedBrand);
+
+      if (visibleStations.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-6 px-4 bg-slate-50/70 rounded-2xl border border-dashed border-slate-200">
+            <p class="text-xs font-semibold text-slate-600">ไม่พบปั๊มน้ำมันในรัศมี ${state.searchRadius} เมตรจากเส้นทาง</p>
+            <p class="text-[11px] text-slate-400 mt-1">ลองปรับรัศมีการค้นหาเป็น 1 กม. ด้านบนเพื่อดูปั๊มใกล้เคียง</p>
+          </div>
+        `;
+        return;
+      }
+
+      visibleStations.forEach((st, idx) => {
+        const markerIcon = L.divIcon({
+          className: 'fuel-station-marker',
+          html: `
+            <div class="w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white text-[10px] font-bold"
+                 style="background-color: ${st.brand.color};">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M13 10h2a2 2 0 0 1 2 2v3a2 2 0 0 0 4 0V9l-3-3"/></svg>
+            </div>
+          `,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+
+        const gmapsDir = `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lon}&travelmode=driving`;
+        const popupHtml = `
+          <div class="p-3 w-56">
+            <div class="flex items-center gap-1.5 mb-1">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold text-white" style="background-color: ${st.brand.color};">${st.brand.name}</span>
+              <span class="text-[11px] text-slate-500">กม.ที่ ${st.progressKm}</span>
+            </div>
+            <h4 class="font-bold text-xs text-slate-800 leading-snug mb-1">${escapeHtml(st.name)}</h4>
+            <p class="text-[11px] text-slate-500 mb-2">
+              ห่างจากเส้นทาง ${st.distFromRoute} ม.
+              ${st.roadSide ? `• <span class="font-semibold text-slate-700">${st.roadSide}</span>` : ''}
+            </p>
+            <a href="${gmapsDir}" target="_blank" rel="noopener noreferrer"
+               class="block w-full text-center py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">
+              นำทางไปยังปั๊มนี้
+            </a>
+          </div>
+        `;
+
+        const marker = L.marker([st.lat, st.lon], { icon: markerIcon })
+          .addTo(state.map)
+          .bindPopup(popupHtml);
+
+        state.stationMarkers.push({ id: st.id, marker });
+      });
+
+      listEl.innerHTML = visibleStations.map((st, idx) => {
+        const gmapsDir = `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lon}&travelmode=driving`;
+        const appleMapsDir = `https://maps.apple.com/?daddr=${st.lat},${st.lon}&dirflg=d`;
+        return `
+          <div class="station-card bg-white rounded-2xl p-3 border border-slate-200/80 hover:border-blue-300 shadow-2xs transition flex items-center justify-between gap-2.5" data-station-id="${st.id}">
+            <div class="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer station-focus-area">
+              <div class="w-10 h-10 rounded-xl shrink-0 flex flex-col items-center justify-center text-white font-display font-bold text-[10px] shadow-xs"
+                   style="background-color: ${st.brand.color};">
+                <svg class="w-3.5 h-3.5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M13 10h2a2 2 0 0 1 2 2v3a2 2 0 0 0 4 0V9l-3-3"/></svg>
+                <span>${st.brand.short}</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">#${idx + 1} • กม. ${st.progressKm}</span>
+                  ${st.roadSide ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">${st.roadSide}</span>` : ''}
+                  <span class="text-[11px] text-slate-500">ห่าง ${st.distFromRoute} ม.</span>
+                  ${st.hasEv ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">⚡ EV</span>' : ''}
+                </div>
+                <h4 class="font-semibold text-xs sm:text-sm text-slate-800 truncate mt-0.5">${escapeHtml(st.name)}</h4>
+                ${st.address ? `<p class="text-[11px] text-slate-400 truncate">${escapeHtml(st.address)}</p>` : ''}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" class="focus-station-btn w-9 h-9 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-600 flex items-center justify-center transition" title="ดูบนแผนที่">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+              <a href="${gmapsDir}" target="_blank" rel="noopener noreferrer"
+                 class="w-9 h-9 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white flex items-center justify-center transition" title="นำทางด้วย Google Maps">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>
+              </a>
+              <a href="${appleMapsDir}" target="_blank" rel="noopener noreferrer"
+                 class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-800 text-slate-700 hover:text-white flex items-center justify-center transition" title="เปิดใน Apple Maps">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
+              </a>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.station-card').forEach(card => {
+        const stId = card.dataset.stationId;
+        const focusAction = () => {
+          const found = state.stationMarkers.find(m => m.id === stId);
+          if (found) {
+            setSheetState('half');
+            const latLng = found.marker.getLatLng();
+            state.map.setView(latLng, 16, { animate: true });
+            found.marker.openPopup();
+          }
+        };
+        card.querySelector('.station-focus-area').addEventListener('click', focusAction);
+        card.querySelector('.focus-station-btn').addEventListener('click', focusAction);
+      });
+    }
+
+    function clearStationMarkers() {
+      state.stationMarkers.forEach(item => state.map.removeLayer(item.marker));
+      state.stationMarkers = [];
+    }
+
+    // -------------------- 8. GEOMETRY & HAVERSINE HELPERS --------------------
+    function samplePolylinePoints(coords, stepMeters) {
+      if (coords.length <= 2) {
+        return coords.map((c, i) => ({ lon: c[0], lat: c[1], fraction: i / Math.max(1, coords.length - 1) }));
+      }
+      const result = [{ lon: coords[0][0], lat: coords[0][1], fraction: 0 }];
+      let accDist = 0;
+
+      for (let i = 1; i < coords.length; i++) {
+        const [lon1, lat1] = coords[i - 1];
+        const [lon2, lat2] = coords[i];
+        const segDist = haversineMeters(lat1, lon1, lat2, lon2);
+        accDist += segDist;
+
+        if (accDist >= stepMeters || i === coords.length - 1) {
+          result.push({
+            lon: lon2,
+            lat: lat2,
+            fraction: i / (coords.length - 1)
+          });
+          accDist = 0;
+        }
+      }
+      return result;
+    }
+
+    function getNearestRouteInfo(lat, lon, sampledPoints) {
+      let minDist = Infinity;
+      let bestIdx = 0;
+
+      for (let i = 0; i < sampledPoints.length; i++) {
+        const pt = sampledPoints[i];
+        if (Math.abs(pt.lat - lat) > 0.025 || Math.abs(pt.lon - lon) > 0.025) continue;
+        const d = haversineMeters(lat, lon, pt.lat, pt.lon);
+        if (d < minDist) {
+          minDist = d;
+          bestIdx = i;
+        }
+      }
+
+      let roadSide = '';
+      const pA = sampledPoints[Math.max(0, bestIdx - 1)];
+      const pB = sampledPoints[Math.min(sampledPoints.length - 1, bestIdx + 1)];
+      if (pA && pB && (pA.lat !== pB.lat || pA.lon !== pB.lon)) {
+        const cross = (pB.lon - pA.lon) * (lat - pA.lat) - (pB.lat - pA.lat) * (lon - pA.lon);
+        if (Math.abs(cross) > 1e-9) {
+          roadSide = cross > 0 ? 'ฝั่งซ้าย' : 'ฝั่งขวา';
+        }
+      }
+
+      return {
+        distanceMeters: minDist,
+        routeFraction: sampledPoints[bestIdx]?.fraction || 0,
+        roadSide
+      };
+    }
+
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    // -------------------- 9. PLACE SEARCH (NOMINATIM GEOCODING) --------------------
+    async function searchPlaces(query, targetField) {
+      const resultsBox = document.getElementById('searchResultsBox');
+      if (!query || query.trim().length < 2) {
+        hideSearchResults();
+        return;
+      }
+
+      resultsBox.classList.remove('hidden');
+      resultsBox.innerHTML = `<div class="py-3 text-center text-xs text-slate-400">กำลังค้นหา "${escapeHtml(query)}"...</div>`;
+
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=th&accept-language=th&limit=6&addressdetails=1`;
+        const res = await fetch(url);
+        const items = await res.json();
+
+        if (!items || items.length === 0) {
+          resultsBox.innerHTML = `<div class="py-3 text-center text-xs text-slate-400">ไม่พบสถานที่ที่ตรงกัน ลองใช้ปุ่มปักหมุดบนแผนที่</div>`;
+          return;
+        }
+
+        resultsBox.innerHTML = items.map(item => {
+          const shortTitle = item.name || item.display_name.split(',')[0];
+          return `
+            <button type="button" data-lat="${item.lat}" data-lon="${item.lon}" data-name="${escapeHtml(shortTitle)}"
+              class="search-item-btn w-full text-left px-2.5 py-2.5 hover:bg-blue-50/70 transition flex items-start gap-2.5">
+              <svg class="w-4 h-4 text-slate-400 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(shortTitle)}</p>
+                <p class="text-[11px] text-slate-400 truncate">${escapeHtml(item.display_name)}</p>
+              </div>
+            </button>
+          `;
+        }).join('');
+
+        resultsBox.querySelectorAll('.search-item-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const lat = parseFloat(btn.dataset.lat);
+            const lon = parseFloat(btn.dataset.lon);
+            const name = btn.dataset.name;
+            if (targetField === 'origin') {
+              setOriginPoint(lat, lon, name, true);
+            } else {
+              setDestinationPoint(lat, lon, name);
+            }
+            hideSearchResults();
+          });
+        });
+      } catch (err) {
+        console.error('Nominatim search error:', err);
+        resultsBox.innerHTML = `<div class="py-3 text-center text-xs text-rose-500">เกิดข้อผิดพลาดในการค้นหา</div>`;
+      }
+    }
+
+    function hideSearchResults() {
+      const box = document.getElementById('searchResultsBox');
+      box.classList.add('hidden');
+      box.innerHTML = '';
+    }
+
+    // -------------------- 10. PIN-DROP MODE ON MAP --------------------
+    function togglePinDropMode(forceState = null) {
+      closeLayerMenu();
+      state.pinDropMode = forceState !== null ? forceState : !state.pinDropMode;
+
+      const overlay = document.getElementById('pinDropOverlay');
+      const bar = document.getElementById('pinDropBar');
+      const sheet = document.getElementById('bottomSheet');
+      const toggleBtn = document.getElementById('togglePinDropBtn');
+
+      if (state.pinDropMode) {
+        hideSearchResults();
+        overlay.classList.remove('hidden');
+        bar.classList.remove('hidden');
+        sheet.classList.add('hidden');
+        toggleBtn.classList.add('bg-rose-600', 'text-white');
+        toggleBtn.classList.remove('bg-white/95', 'text-rose-600');
+        updatePinDropCoordsDisplay();
+        showToast('เลื่อนแผนที่ให้หมุดตรงกับตำแหน่งที่ต้องการ', 'info');
+      } else {
+        overlay.classList.add('hidden');
+        bar.classList.add('hidden');
+        sheet.classList.remove('hidden');
+        toggleBtn.classList.remove('bg-rose-600', 'text-white');
+        toggleBtn.classList.add('bg-white/95', 'text-rose-600');
+      }
+    }
+
+    function updatePinDropCoordsDisplay() {
+      if (!state.map) return;
+      const center = state.map.getCenter();
+      document.getElementById('pinDropCoordsText').textContent = `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`;
+    }
+
+    async function reverseGeocodeName(lat, lon) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&accept-language=th`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data && data.display_name) {
+          return data.name || data.display_name.split(',').slice(0, 2).join(', ');
+        }
+      } catch (e) {}
+      return `พิกัด (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+    }
+
+    // -------------------- 11. BOTTOM SHEET GESTURE & SNAP POINTS --------------------
+    function initBottomSheet() {
+      const sheet = document.getElementById('bottomSheet');
+      const handle = document.getElementById('sheetDragHandle');
+      let startY = 0;
+      let startHeight = 0;
+      let isDragging = false;
+
+      const onStart = (clientY) => {
+        isDragging = true;
+        startY = clientY;
+        startHeight = sheet.getBoundingClientRect().height;
+        sheet.classList.add('dragging');
+      };
+
+      const onMove = (clientY) => {
+        if (!isDragging) return;
+        const deltaY = startY - clientY;
+        const maxH = window.innerHeight * 0.78;
+        const minH = 140;
+        const newH = Math.min(maxH, Math.max(minH, startHeight + deltaY));
+        sheet.style.height = `${newH}px`;
+      };
+
+      const onEnd = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        sheet.classList.remove('dragging');
+        const currentH = sheet.getBoundingClientRect().height;
+        const vh = window.innerHeight;
+
+        if (currentH > vh * 0.56) {
+          setSheetState('expanded');
+        } else if (currentH > vh * 0.30) {
+          setSheetState('half');
+        } else {
+          setSheetState('collapsed');
+        }
+      };
+
+      handle.addEventListener('touchstart', (e) => onStart(e.touches[0].clientY), { passive: true });
+      window.addEventListener('touchmove', (e) => { if (isDragging) onMove(e.touches[0].clientY); }, { passive: true });
+      window.addEventListener('touchend', onEnd);
+
+      handle.addEventListener('mousedown', (e) => onStart(e.clientY));
+      window.addEventListener('mousemove', (e) => { if (isDragging) onMove(e.clientY); });
+      window.addEventListener('mouseup', onEnd);
+
+      handle.addEventListener('click', () => {
+        if (state.sheetState === 'collapsed') setSheetState('half');
+        else if (state.sheetState === 'half') setSheetState('expanded');
+        else setSheetState('half');
+      });
+    }
+
+    function setSheetState(mode) {
+      const sheet = document.getElementById('bottomSheet');
+      const vh = window.innerHeight;
+      state.sheetState = mode;
+
+      if (mode === 'expanded') {
+        sheet.style.height = `${Math.round(vh * 0.74)}px`;
+      } else if (mode === 'half') {
+        sheet.style.height = `${Math.max(320, Math.round(vh * 0.44))}px`;
+      } else {
+        sheet.style.height = '210px';
+      }
+    }
+
+    // -------------------- 12. EVENT BINDINGS --------------------
+    function bindEvents() {
+      const originInput = document.getElementById('originInput');
+      const destInput = document.getElementById('destInput');
+
+      // ปุ่มเปลี่ยน Layer แผนที่ (Top-Right)
+      document.getElementById('toggleLayerBtn').addEventListener('click', toggleLayerMenu);
+
+      // ปิดเมนู Layer เมื่อคลิกนอกพื้นที่เมนูและปุ่ม
+      document.addEventListener('click', (e) => {
+        if (!state.layerMenuOpen) return;
+        const wrapper = document.getElementById('floatingControlsWrapper');
+        if (wrapper && !wrapper.contains(e.target)) {
+          closeLayerMenu();
+        }
+      });
+
+      originInput.addEventListener('input', (e) => {
+        const val = e.target.value;
+        document.getElementById('clearOriginBtn').classList.toggle('hidden', !val);
+        clearTimeout(state.searchDebounce);
+        state.searchDebounce = setTimeout(() => searchPlaces(val, 'origin'), 380);
+      });
+
+      destInput.addEventListener('input', (e) => {
+        const val = e.target.value;
+        document.getElementById('clearDestBtn').classList.toggle('hidden', !val);
+        clearTimeout(state.searchDebounce);
+        state.searchDebounce = setTimeout(() => searchPlaces(val, 'dest'), 380);
+      });
+
+      document.getElementById('clearOriginBtn').addEventListener('click', () => {
+        originInput.value = '';
+        state.origin = null;
+        document.getElementById('clearOriginBtn').classList.add('hidden');
+        hideSearchResults();
+      });
+
+      document.getElementById('clearDestBtn').addEventListener('click', () => {
+        destInput.value = '';
+        state.destination = null;
+        document.getElementById('clearDestBtn').classList.add('hidden');
+        if (state.destMarker) state.map.removeLayer(state.destMarker);
+        clearRouteLayers();
+        clearStationMarkers();
+        document.getElementById('routeSummaryView').classList.add('hidden');
+        document.getElementById('emptyStateView').classList.remove('hidden');
+        setSheetState('collapsed');
+        hideSearchResults();
+      });
+
+      document.getElementById('useCurrentGpsBtn').addEventListener('click', () => locateUser(false));
+      document.getElementById('locateMeBtn').addEventListener('click', () => locateUser(false));
+      document.getElementById('useMockBkkBtn').addEventListener('click', () => {
+        updateGpsBadge('fallback');
+        setOriginPoint(DEFAULT_BKK_COORDS.lat, DEFAULT_BKK_COORDS.lon, DEFAULT_BKK_COORDS.name, true);
+        showToast('ตั้งจุดเริ่มต้นเป็น อนุสาวรีย์ชัยสมรภูมิ กทม.', 'info');
+      });
+
+      document.getElementById('swapPointsBtn').addEventListener('click', () => {
+        if (!state.origin && !state.destination) return;
+        const temp = state.origin;
+        if (state.destination) {
+          setOriginPoint(state.destination.lat, state.destination.lon, state.destination.name, false);
+        } else {
+          state.origin = null;
+          originInput.value = '';
+        }
+        if (temp) {
+          setDestinationPoint(temp.lat, temp.lon, temp.name);
+        } else {
+          state.destination = null;
+          destInput.value = '';
+        }
+      });
+
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const lat = parseFloat(btn.dataset.lat);
+          const lon = parseFloat(btn.dataset.lon);
+          const name = btn.dataset.name;
+          if (!state.origin) {
+            setOriginPoint(DEFAULT_BKK_COORDS.lat, DEFAULT_BKK_COORDS.lon, DEFAULT_BKK_COORDS.name, false);
+          }
+          setDestinationPoint(lat, lon, name);
+        });
+      });
+
+      document.getElementById('togglePinDropBtn').addEventListener('click', () => togglePinDropMode());
+      document.getElementById('quickPinBtn').addEventListener('click', () => togglePinDropMode(true));
+      document.getElementById('cancelPinDropBtn').addEventListener('click', () => togglePinDropMode(false));
+
+      document.getElementById('confirmPinAsOriginBtn').addEventListener('click', async () => {
+        const c = state.map.getCenter();
+        togglePinDropMode(false);
+        const name = await reverseGeocodeName(c.lat, c.lng);
+        setOriginPoint(c.lat, c.lng, name, false);
+      });
+
+      document.getElementById('confirmPinAsDestBtn').addEventListener('click', async () => {
+        const c = state.map.getCenter();
+        togglePinDropMode(false);
+        const name = await reverseGeocodeName(c.lat, c.lng);
+        setDestinationPoint(c.lat, c.lng, name);
+      });
+
+      document.querySelectorAll('.radius-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.searchRadius = parseInt(btn.dataset.radius, 10);
+          document.querySelectorAll('.radius-btn').forEach(b => {
+            b.classList.remove('bg-blue-600', 'text-white', 'shadow-xs');
+            b.classList.add('text-slate-500');
+          });
+          btn.classList.add('bg-blue-600', 'text-white', 'shadow-xs');
+          btn.classList.remove('text-slate-500');
+          filterAndRenderStations();
+        });
+      });
+
+      document.getElementById('retryStationsBtn').addEventListener('click', () => fetchGasStationsAlongRoute(true));
+      document.getElementById('useMockStationsBtn').addEventListener('click', () => generateMockStationsAlongRoute());
+    }
+
+    // -------------------- 13. UTILITIES --------------------
+    function formatDuration(seconds) {
+      const mins = Math.round(seconds / 60);
+      if (mins < 60) return `${mins} นาที`;
+      const hrs = Math.floor(mins / 60);
+      const remMins = mins % 60;
+      return remMins > 0 ? `${hrs} ชม. ${remMins} นาที` : `${hrs} ชม.`;
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        info: 'bg-slate-800/95 text-white',
+        success: 'bg-emerald-600/95 text-white',
+        warning: 'bg-amber-600/95 text-white',
+        error: 'bg-rose-600/95 text-white'
+      };
+      const el = document.createElement('div');
+      el.className = `${colors[type] || colors.info} backdrop-blur-md px-3.5 py-2 rounded-full text-xs font-medium shadow-lg transition-all duration-300 opacity-0 translate-y-1 text-center`;
+      el.textContent = message;
+      container.appendChild(el);
+
+      requestAnimationFrame(() => {
+        el.classList.remove('opacity-0', 'translate-y-1');
+      });
+
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-1');
+        setTimeout(() => el.remove(), 300);
+      }, 3000);
+    }
+  </script>
+</body>
+</html>
